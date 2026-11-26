@@ -80,6 +80,9 @@ void GPUImageCreateResizedSampleBuffer(CVPixelBufferRef cameraFrame, CGSize fina
                   withImageOnGPUHandler:(void (^)(AVCapturePhoto *photo, NSError *error))block;
 
 - (GPUImageRotationMode)requiredRotationModeForPhoto:(AVCapturePhoto *)photo;
+- (void)updateRotationOfPhotoConnection:(AVCaptureConnection *)videoConnection;
+- (BOOL)canApplyPhotoRotationAngle:(CGFloat)angle toConnection:(AVCaptureConnection *)videoConnection;
+- (void)setSensorOrientationCompensationEnabledIfSupported:(BOOL)enabled;
 
 @end
 
@@ -122,7 +125,8 @@ void GPUImageCreateResizedSampleBuffer(CVPixelBufferRef cameraFrame, CGSize fina
     
     [self.captureSession commitConfiguration];
     self.jpegCompressionQuality = 0.8;
-    
+    _photoRotationAngle = NAN;
+
     return self;
 }
 
@@ -488,10 +492,72 @@ void GPUImageCreateResizedSampleBuffer(CVPixelBufferRef cameraFrame, CGSize fina
     retainedDelegate = delegate;
 
     AVCaptureConnection *videoConnection = [_photoOutput connectionWithMediaType:AVMediaTypeVideo];
+    [self updateRotationOfPhotoConnection:videoConnection];
+    [_photoOutput capturePhotoWithSettings:settings delegate:delegate];
+}
+
+- (void)setPhotoRotationAngle:(CGFloat)photoRotationAngle
+{
+    BOOL hadAngle = !isnan(_photoRotationAngle);
+    _photoRotationAngle = photoRotationAngle;
+
+    // Leave the compensation alone while no angle has been set. Otherwise update it now rather than only when
+    // capturing, since changing it can reconfigure the output.
+    if (hadAngle || !isnan(photoRotationAngle))
+    {
+        AVCaptureConnection *videoConnection = [_photoOutput connectionWithMediaType:AVMediaTypeVideo];
+        BOOL appliesAngle = [self canApplyPhotoRotationAngle:photoRotationAngle toConnection:videoConnection];
+        [self setSensorOrientationCompensationEnabledIfSupported:!appliesAngle];
+    }
+}
+
+- (BOOL)canApplyPhotoRotationAngle:(CGFloat)angle toConnection:(AVCaptureConnection *)videoConnection
+{
+    if (isnan(angle)) { return NO; }
+    if (@available(iOS 17.0, *))
+    {
+        return [videoConnection isVideoRotationAngleSupported:angle];
+    }
+    return NO;
+}
+
+- (void)setSensorOrientationCompensationEnabledIfSupported:(BOOL)enabled
+{
+    if (@available(iOS 26.0, *))
+    {
+        // Compensation rotates photos to match the sensor orientation of earlier hardware, which the angle doesn't
+        // account for. Only change it when it differs, since changing it can reconfigure the output.
+        if (_photoOutput.cameraSensorOrientationCompensationSupported &&
+            _photoOutput.cameraSensorOrientationCompensationEnabled != enabled)
+        {
+            _photoOutput.cameraSensorOrientationCompensationEnabled = enabled;
+        }
+    }
+}
+
+- (void)updateRotationOfPhotoConnection:(AVCaptureConnection *)videoConnection
+{
+    CGFloat angle = self.photoRotationAngle;
+    BOOL appliesAngle = [self canApplyPhotoRotationAngle:angle toConnection:videoConnection];
+    if (!isnan(angle))
+    {
+        // Check the compensation again, since whether it's supported depends on the camera, which may have changed
+        // since the angle was set
+        [self setSensorOrientationCompensationEnabledIfSupported:!appliesAngle];
+    }
+
+    if (appliesAngle)
+    {
+        if (@available(iOS 17.0, *))
+        {
+            videoConnection.videoRotationAngle = angle;
+            return;
+        }
+    }
+
     AVCaptureVideoOrientation videoOrientation =
         [self videoOrientationForPhotoOutputWithVideoConnection:videoConnection];
     [videoConnection setVideoOrientation:videoOrientation];
-    [_photoOutput capturePhotoWithSettings:settings delegate:delegate];
 }
 
 - (AVCaptureVideoOrientation)videoOrientationForPhotoOutputWithVideoConnection:(AVCaptureConnection *)videoConnection

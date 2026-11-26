@@ -26,6 +26,17 @@ typedef NS_ENUM(NSUInteger, GPUImageStillCameraError)
  */
 @property CGFloat jpegCompressionQuality;
 
+/// The clockwise rotation, in degrees, that makes captured photos upright, such as the angle from
+/// `AVCaptureDeviceRotationCoordinator`. NaN, the default, derives the photo orientation from `outputImageOrientation`
+/// instead, which assumes the camera is mounted relative to the interface like on earlier hardware. That isn't true
+/// for every display, e.g. the inner display of an iPhone Duo is mounted 90° from the device body.
+///
+/// While an angle is applied, the photo output's camera sensor orientation compensation is turned off, so that photos
+/// are delivered in the camera's native orientation, like the video frames the angle is measured against. Clearing the
+/// angle turns it back on, and the compensation is left alone while no angle has been set. The angle is ignored, and
+/// compensation left on, before iOS 17 and when the photo connection doesn't support the angle.
+@property (nonatomic) CGFloat photoRotationAngle;
+
 // Photography controls
 - (NSDictionary<NSString *, id> *)defaultCaptureFormatSettings;
 
